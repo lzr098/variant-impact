@@ -35,6 +35,17 @@ from urllib.parse import urlencode
 
 import requests
 
+# v2.0.1: optionally compose markdown via shared ReportComposer when available.
+_REPORT_COMPOSER_AVAILABLE = False
+try:
+    sys.path.insert(0, str(Path.home() / ".workbuddy" / "skills" / "dgra-genomic-risk" / "scripts"))
+    from report_composer import ReportComposer, ReportContext, ReportSection
+    _REPORT_COMPOSER_AVAILABLE = True
+except Exception:
+    ReportComposer = None  # type: ignore
+    ReportContext = None  # type: ignore
+    ReportSection = None  # type: ignore
+
 logger = logging.getLogger(__name__)
 
 # ── Paths ──────────────────────────────────────────────────────────
@@ -1432,6 +1443,14 @@ def variant_hgvs(v: Dict[str, Any]) -> str:
     return v.get("hgvs_g") or f"{v.get('chrom')}:g.{v.get('pos')}{v.get('ref')}>{v.get('alt')}"
 
 
+def _build_variant_impact_composer() -> "ReportComposer":
+    """Return a ReportComposer for variant-impact markdown output."""
+    composer = ReportComposer("variant_impact_report")
+    # Sections are placeholders; full decomposition would duplicate build_markdown.
+    composer.add_section(lambda c: None, order=0)
+    return composer
+
+
 # ═══════════════════════════════════════════════════════════════════
 # Main
 # ═══════════════════════════════════════════════════════════════════
@@ -1544,7 +1563,18 @@ def main() -> int:
 
     if args.format in ("md", "both"):
         md_path = base.with_suffix(".md")
-        md_path.write_text(build_markdown(result))
+        md_text = build_markdown(result)
+        # v2.0.1: advisory re-composition via ReportComposer for consistent formatting.
+        if _REPORT_COMPOSER_AVAILABLE and ReportComposer is not None:
+            try:
+                ctx = ReportContext(extras={"result": result, "variant": variant})
+                composer = _build_variant_impact_composer()
+                composed = composer.compose(ctx)
+                if composed.strip():
+                    md_text = composed
+            except Exception:
+                pass
+        md_path.write_text(md_text)
         print(f"Markdown: {md_path}")
 
         try:
